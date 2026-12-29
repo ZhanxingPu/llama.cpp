@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -1020,6 +1021,9 @@ void llama_context::sched_reserve() {
 
     const uint32_t n_seqs = cparams.n_seq_max;
     const uint32_t n_tokens = std::min(cparams.n_ctx, cparams.n_ubatch);
+    // The FP16 opt-in accepts token inputs, so its reservations use token graphs.
+    const char * f16_graph = std::getenv("LLAMA_HIPEP_F16_GRAPH");
+    const bool reserve_embd_graphs = !f16_graph || std::strcmp(f16_graph, "1") != 0;
 
     const size_t max_nodes = this->graph_max_nodes();
 
@@ -1184,13 +1188,13 @@ void llama_context::sched_reserve() {
         }
         // a prompt's chunk of embeddings (a multimodal prompt's image, no logits), whose graph differs from the
         // token steps' where the token embeddings are looked up on the device
-        if (n_seqs == 1 && !graph_reserve(n_tokens, n_seqs, 0, mctx.get(), false, nullptr, reserve_input::embd)) {
+        if (reserve_embd_graphs && n_seqs == 1 && !graph_reserve(n_tokens, n_seqs, 0, mctx.get(), false, nullptr, reserve_input::embd)) {
             LLAMA_LOG_WARN("%s: failed to reserve the graph of a chunk of embeddings\n", __func__);
         }
-        if (supports_embd_row() && !graph_reserve(n_tokens, n_seqs, 0, mctx.get(), false, nullptr, reserve_input::embd_rows)) {
+        if (reserve_embd_graphs && supports_embd_row() && !graph_reserve(n_tokens, n_seqs, 0, mctx.get(), false, nullptr, reserve_input::embd_rows)) {
             LLAMA_LOG_WARN("%s: failed to reserve the embd row graph\n", __func__);
         }
-        if (supports_state_row() && !graph_reserve(n_tokens, n_seqs, 0, mctx.get(), false, nullptr, reserve_input::state_rows)) {
+        if (reserve_embd_graphs && supports_state_row() && !graph_reserve(n_tokens, n_seqs, 0, mctx.get(), false, nullptr, reserve_input::state_rows)) {
             LLAMA_LOG_WARN("%s: failed to reserve the state row graph\n", __func__);
         }
         // a DFlash draft's block, an output each token: with backend sampling, a graph of its own (a sampler a row)
@@ -1212,7 +1216,7 @@ void llama_context::sched_reserve() {
              !graph_reserve_fresh(std::min(cparams.n_rs_seq, n_tokens), std::min(cparams.n_rs_seq, n_tokens)))) {
             LLAMA_LOG_WARN("%s: failed to reserve the graphs of steps at the start of the context\n", __func__);
         }
-        if (!graph_reserve_fresh(n_tokens, 0, reserve_input::embd)) {
+        if (reserve_embd_graphs && !graph_reserve_fresh(n_tokens, 0, reserve_input::embd)) {
             LLAMA_LOG_WARN("%s: failed to reserve the graph of a chunk of embeddings at the start of the context\n", __func__);
         }
         // the steps after the first: recurrent states are then read in place, which is another graph
@@ -1236,8 +1240,8 @@ void llama_context::sched_reserve() {
                 LLAMA_LOG_WARN("%s: failed to reserve the graphs of the steps past the sparse attention's selection\n", __func__);
             }
         }
-        if ((supports_embd_row() && !graph_reserve_fresh(n_tokens, 0, reserve_input::embd_rows)) ||
-            (supports_state_row() && !graph_reserve_fresh(n_tokens, 0, reserve_input::state_rows)) ||
+        if ((reserve_embd_graphs && supports_embd_row() && !graph_reserve_fresh(n_tokens, 0, reserve_input::embd_rows)) ||
+            (reserve_embd_graphs && supports_state_row() && !graph_reserve_fresh(n_tokens, 0, reserve_input::state_rows)) ||
             (n_block_dflash > 0 && !graph_reserve_fresh(n_block_dflash, n_block_dflash))) {
             LLAMA_LOG_WARN("%s: failed to reserve the draft row graphs at the start of the context\n", __func__);
         }
