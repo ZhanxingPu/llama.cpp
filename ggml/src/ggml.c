@@ -1748,7 +1748,7 @@ size_t ggml_get_max_tensor_size(const struct ggml_context * ctx) {
 }
 
 void ggml_set_compute_type(struct ggml_context * ctx, enum ggml_type type) {
-    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_BF16);
+    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16 || type == GGML_TYPE_BF16);
     ctx->compute_type = type;
 }
 
@@ -1758,7 +1758,7 @@ enum ggml_type ggml_get_compute_type(const struct ggml_context * ctx) {
 
 void ggml_set_type(struct ggml_tensor * tensor, enum ggml_type type) {
     GGML_ASSERT(tensor->op == GGML_OP_MUL_MAT || tensor->op == GGML_OP_MUL_MAT_ID);
-    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_BF16);
+    GGML_ASSERT(type == GGML_TYPE_F32 || type == GGML_TYPE_F16 || type == GGML_TYPE_BF16);
     GGML_ASSERT(tensor->data == NULL && tensor->buffer == NULL && tensor->view_src == NULL);
 
     // the result is contiguous, so its strides follow from the new type
@@ -4116,8 +4116,7 @@ struct ggml_tensor * ggml_get_rows(
     GGML_ASSERT(b->ne[3] == 1);
     GGML_ASSERT(b->type == GGML_TYPE_I32);
 
-    // TODO: implement non F32 return
-    enum ggml_type type = GGML_TYPE_F32;
+    enum ggml_type type = ctx->compute_type == GGML_TYPE_F16 ? GGML_TYPE_F16 : GGML_TYPE_F32;
     if (a->type == GGML_TYPE_I32) {
         type = a->type;
     }
@@ -5597,7 +5596,8 @@ static struct ggml_tensor * ggml_flash_attn_ext_impl(
 
     // permute(0, 2, 1, 3)
     int64_t ne[4] = { v->ne[0], q->ne[2], q->ne[1], q->ne[3] };
-    struct ggml_tensor * result = ggml_new_tensor(ctx, GGML_TYPE_F32, 4, ne);
+    const enum ggml_type type = ctx->compute_type == GGML_TYPE_F16 ? GGML_TYPE_F16 : GGML_TYPE_F32;
+    struct ggml_tensor * result = ggml_new_tensor(ctx, type, 4, ne);
 
     float params[] = { scale, max_bias, logit_softcap };
     ggml_set_op_params(result, params, sizeof(params));

@@ -25,6 +25,7 @@
 #include <numeric>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_set>
 
@@ -1816,6 +1817,21 @@ llm_graph_context::llm_graph_context(const llm_graph_params & params) :
     gf               (res->get_gf()) {
         res->set_params(params);
 
+        const char * f16_graph = std::getenv("LLAMA_HIPEP_F16_GRAPH");
+        if (f16_graph && std::strcmp(f16_graph, "1") == 0) {
+            if ((model.arch != LLM_ARCH_LLAMA && model.arch != LLM_ARCH_PHI3) ||
+                    n_expert != 0 || !ubatch.token || ubatch.is_mixed() ||
+                    ubatch.has_embd() || !loras->empty() || hdmd ||
+                    !cparams.flash_attn || cparams.embeddings ||
+                    params.gtype != LLM_GRAPH_TYPE_DEFAULT) {
+                throw std::runtime_error("FP16 graph mode requires a dense Llama/Phi token graph with flash attention and no adapters");
+            }
+            if (!model.tok_embd || model.tok_embd->type != GGML_TYPE_F16) {
+                throw std::runtime_error("FP16 graph mode requires an offline-prepared FP16 embedding table");
+            }
+            ggml_set_compute_type(ctx0, GGML_TYPE_F16);
+        }
+
         // the MoE cache banks in the compute buffer must be the first tensors of the graph
         if (moe_cache) {
             moe_cache->build_borrow(*this, params.gtype != LLM_GRAPH_TYPE_ENCODER);
@@ -2049,6 +2065,10 @@ ggml_tensor * llm_graph_context::build_norm(
          ggml_tensor * mb,
        llm_norm_type   type,
                  int   il) const {
+    if (ggml_get_compute_type(ctx0) == GGML_TYPE_F16 &&
+            ((mw && mw->type != GGML_TYPE_F16) || (mb && mb->type != GGML_TYPE_F16))) {
+        throw std::runtime_error("FP16 graph mode requires offline-prepared FP16 normalization parameters");
+    }
     switch (type) {
         case LLM_NORM:       cur = ggml_norm    (ctx0, cur, hparams.f_norm_eps);     break;
         case LLM_NORM_RMS:   cur = ggml_rms_norm(ctx0, cur, hparams.f_norm_rms_eps); break;
@@ -2861,6 +2881,24 @@ ggml_tensor * llm_graph_context::build_inp_embd(ggml_tensor * tok_embd, float to
     const int64_t n_embd     = hparams.n_embd;
 
     assert(n_embd_inp >= n_embd);
+
+    if (ggml_get_compute_type(ctx0) == GGML_TYPE_F16) {
+        if (!ubatch.token || ubatch.has_embd() || ubatch.is_mixed() ||
+                n_embd_inp != n_embd || tok_scale != 1.0f || hparams.f_embedding_scale != 0.0f) {
+            throw std::runtime_error("FP16 graph mode currently accepts unscaled token inputs only");
+        }
+        auto inp = std::make_unique<llm_graph_input_embd>(n_embd_inp);
+        inp->tokens = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, ubatch.n_tokens);
+        cb(inp->tokens, "inp_tokens", -1);
+        ggml_set_input(inp->tokens);
+        res->t_inp_tokens = inp->tokens;
+        ggml_tensor * cur = ggml_get_rows(ctx0, tok_embd, inp->tokens);
+        cb(cur, "embd", -1);
+        res->t_inp_embd = cur;
+        res->add_input(std::move(inp));
+        ggml_build_forward_expand(gf, cur);
+        return cur;
+    }
 
     auto inp = std::make_unique<llm_graph_input_embd>(n_embd_inp);
 
@@ -4927,6 +4965,10 @@ void llm_graph_context::build_logits() const {
 
     // the models declare t_logits without expanding it, so the LM head is computed only when it is expanded here
     if (res->t_logits != nullptr) {
+        // The public sampling API exposes float logits; internal tensors stay half.
+        if (res->t_logits->type == GGML_TYPE_F16) {
+            res->t_logits = ggml_cast(ctx0, res->t_logits, GGML_TYPE_F32);
+        }
         ggml_build_forward_expand(gf, res->t_logits);
     }
 }
