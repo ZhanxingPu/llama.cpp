@@ -184,6 +184,27 @@ bool ggml_cuda_hipep_enabled() {
     return hipep_opts().enabled;
 }
 
+void ggml_cuda_hipep_init(int device, void ** state) {
+    if (hipep_opts().enabled) {
+        (void) hipep_state_of(device, state);
+    }
+}
+
+bool ggml_cuda_hipep_supports_op(int device, const ggml_tensor * op) {
+    if (!hipep_opts().enabled || op->type != GGML_TYPE_F16) {
+        return false;
+    }
+    hipep_device &              d = hipep_device_of(device);
+    std::lock_guard<std::mutex> lock(d.mutex);
+    if (d.sdk == nullptr || d.backends == 0) {
+        return false;
+    }
+    hipep_split_tensors tensors;
+    hipep_collect_op(op, tensors);
+    const hipep_backend_split_desc desc = tensors.desc();
+    return hipep_backend_supports(d.sdk, &desc) != 0;
+}
+
 bool ggml_cuda_hipep_reads_split_outputs() {
     return true;
 }

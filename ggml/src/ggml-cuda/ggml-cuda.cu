@@ -3788,6 +3788,12 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
         }
     }
 
+#ifdef GGML_HIP_HIPEP
+    if (ggml_cuda_hipep_supports_op(dev_ctx->device, op)) {
+        return true;
+    }
+#endif
+
     switch (op->op) {
         case GGML_OP_UNARY:
             switch (ggml_get_unary_op(op)) {
@@ -4665,6 +4671,10 @@ ggml_backend_t ggml_backend_cuda_init(int device) {
         /* .device  = */ ggml_backend_reg_dev_get(ggml_backend_cuda_reg(), device),
         /* .context = */ ctx,
     };
+
+#ifdef GGML_HIP_HIPEP
+    ggml_cuda_hipep_init(device, &ctx->hipep);
+#endif
 
     return cuda_backend;
 }

@@ -9,6 +9,12 @@
 
 bool ggml_cuda_hipep_enabled();
 
+// Keep the device SDK context owned by the backend while the scheduler queries it.
+void ggml_cuda_hipep_init(int device, void ** state);
+
+// FP16 operations supported by the selected SDK, before native HIP capability checks.
+bool ggml_cuda_hipep_supports_op(int device, const ggml_tensor * op);
+
 // starts compiling what every split's code links against (libhipep_backend's runtime), on a thread of the library's,
 // so that it is done while the model loads rather than when the first code is wanted
 void ggml_cuda_hipep_prepare();

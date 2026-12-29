@@ -1793,6 +1793,10 @@ static void ggml_backend_sched_split_graph_impl(ggml_backend_sched_t sched, stru
         for (int b = 0; b < sched->n_backends && *cur_backend_id == -1; b++) {
             ggml_backend_sched_set_if_supported(sched, node, b, cur_backend_id);
         }
+        if (*cur_backend_id == -1) {
+            GGML_LOG_ERROR("%s: no backend supports %s %s (%s)\n", __func__,
+                           node->name, ggml_op_desc(node), ggml_type_name(node->type));
+        }
         GGML_ASSERT(*cur_backend_id != -1);
     }
 
