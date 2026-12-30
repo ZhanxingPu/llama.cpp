@@ -5473,6 +5473,8 @@ static void ggml_compute_forward_get_rows_f16(
     assert(ne02 == ne11);
     assert(nb00 == sizeof(ggml_fp16_t));
     assert(ggml_nrows(dst) == nr);
+    GGML_ASSERT(dst->type == GGML_TYPE_F16 || dst->type == GGML_TYPE_F32);
+    GGML_ASSERT(nb0 == ggml_type_size(dst->type));
 
     const int ith = params->ith;
     const int nth = params->nth;
@@ -5492,9 +5494,13 @@ static void ggml_compute_forward_get_rows_f16(
 
         GGML_ASSERT(i01 >= 0 && i01 < ne01);
 
-        ggml_cpu_fp16_to_fp32(
-            (const ggml_fp16_t*) ((char *) src0->data + i01*nb01 + i11*nb02 + i12*nb03),
-                       (float *) ((char *)  dst->data + i10*nb1  + i11*nb2  + i12*nb3), nc);
+        const ggml_fp16_t * row = (const ggml_fp16_t *) ((char *) src0->data + i01*nb01 + i11*nb02 + i12*nb03);
+        void * output = (char *) dst->data + i10*nb1 + i11*nb2 + i12*nb3;
+        if (dst->type == GGML_TYPE_F16) {
+            memcpy(output, row, nc*sizeof(ggml_fp16_t));
+        } else {
+            ggml_cpu_fp16_to_fp32(row, (float *) output, nc);
+        }
     }
 }
 

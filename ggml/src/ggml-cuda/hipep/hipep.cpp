@@ -214,7 +214,10 @@ void ggml_cuda_hipep_free(void * state) {
     if (s == nullptr) {
         return;
     }
-    if (hipep_opts().log || hipep_opts().profile) {
+    // Probing and reservation can create unused backends. Their zero summaries
+    // must not mask the per-run evidence of an active Windows server that is
+    // terminated without freeing its backend.
+    if ((hipep_opts().log || hipep_opts().profile) && s->splits != 0) {
         fprintf(stderr, "ggml-hip/hip-ep: %lld splits, %lld runs by compiled code, %lld by ggml-hip; collecting %.3f s, waiting %.3f s, compiled %.3f s, ggml-hip %.3f s\n",
                 (long long) s->splits, (long long) s->compiled, (long long) s->fallback, s->collect_seconds,
                 s->wait_seconds, s->run_seconds, s->fallback_seconds);
